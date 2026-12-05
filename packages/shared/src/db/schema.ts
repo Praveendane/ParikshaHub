@@ -1,4 +1,13 @@
-import { pgTable, uuid, text, integer, jsonb, timestamp, primaryKey } from "drizzle-orm/pg-core";
+
+import {
+  pgTable,
+  uuid,
+  text,
+  integer,
+  jsonb,
+  timestamp,
+  primaryKey,
+} from "drizzle-orm/pg-core";
 
 export const outbox = pgTable("outbox", {
   eventId: uuid("event_id").primaryKey(),
@@ -7,7 +16,9 @@ export const outbox = pgTable("outbox", {
   traceId: text("trace_id").notNull(),
   producer: text("producer").notNull(),
   payload: jsonb("payload").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
   publishedAt: timestamp("published_at", { withTimezone: true }),
 });
 
@@ -16,7 +27,9 @@ export const inbox = pgTable(
   {
     consumer: text("consumer").notNull(),
     eventId: uuid("event_id").notNull(),
-    processedAt: timestamp("processed_at", { withTimezone: true }).notNull().defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.consumer, t.eventId] })]
 );
