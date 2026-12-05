@@ -1,0 +1,19 @@
+
+{
+  "name": "parikshahub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Event-driven government examination management platform",
+  "workspaces": [
+    "frontend",
+    "services/*",
+    "workers/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "docker compose up --build",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "test": "echo \"Tests will be configured in the next phase\""
+  }
+}

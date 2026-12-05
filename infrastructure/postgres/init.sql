@@ -1,0 +1,3 @@
+CREATE DATABASE application;
+CREATE DATABASE exam;
+CREATE DATABASE results;
