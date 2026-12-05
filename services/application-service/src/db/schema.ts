@@ -5,13 +5,15 @@ import {
   text,
   timestamp,
   integer,
-  uniqueIndex,
-} from "drizzle-orm/pg-core";
+  uniqueIndex, jsonb,
+	} from "drizzle-orm/pg-core";
 
 export const applicants = pgTable("applicants", {
   id: uuid("id").primaryKey().defaultRandom(),
   fullName: text("full_name").notNull(),
   email: text("email").notNull().unique(),
+
+  
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -24,6 +26,11 @@ export const applications = pgTable("applications", {
     .references(() => applicants.id),
   applicationNumber: text("application_number").notNull().unique(),
   status: text("status").notNull().default("PENDING_PAYMENT"),
+
+  preferredDistricts: jsonb("preferred_districts")
+    .$type<string[]>()
+    .notNull()
+    .default([]),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),

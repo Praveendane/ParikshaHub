@@ -15,6 +15,14 @@
       "when": 1796485758118,
       "tag": "0001_first_ultimatum",
       "breakpoints": true
+    },
+    
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796493411487,
+      "tag": "0003_nifty_peter_parker",
+      "breakpoints": true
     }
   ]
 }

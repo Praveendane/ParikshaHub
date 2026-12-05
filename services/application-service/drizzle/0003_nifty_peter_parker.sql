@@ -1,0 +1,1 @@
+ALTER TABLE "applications" ADD COLUMN "preferred_districts" jsonb DEFAULT '[]'::jsonb NOT NULL;
