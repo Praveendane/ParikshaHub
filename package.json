@@ -1,19 +1,18 @@
-
 {
   "name": "parikshahub",
-  "version": "1.0.0",
   "private": true,
-  "description": "Event-driven government examination management platform",
   "workspaces": [
-    "frontend",
+    "packages/*",
     "services/*",
     "workers/*",
-    "packages/*"
+    "simulators/*"
   ],
   "scripts": {
-    "dev": "docker compose up --build",
-    "infra:up": "docker compose up -d",
-    "infra:down": "docker compose down",
-    "test": "echo \"Tests will be configured in the next phase\""
+    "typecheck": "tsc --noEmit -p tsconfig.base.json"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
   }
 }
