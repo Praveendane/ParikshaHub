@@ -1,4 +1,5 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+dotenv.config({ path: "../../.env" });
 import express, { type Request } from "express";
 
 import { createDb } from "../../../packages/shared/src/db/client";
@@ -18,6 +19,22 @@ if (!webhookSecret) {
 
 const { db, pool } = createDb(databaseUrl);
 const app = express();
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+
+  if (origin === "http://localhost:5173") {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+  }
+
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, x-gateway-signature");
+
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(204);
+  }
+
+  next();
+});
 
 app.use(
   express.json({
