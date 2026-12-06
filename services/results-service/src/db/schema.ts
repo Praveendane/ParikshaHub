@@ -1,3 +1,4 @@
+
 import {
   pgTable,
   uuid,
@@ -5,11 +6,15 @@ import {
   integer,
   timestamp,
   jsonb,
+  numeric,
   uniqueIndex,
   index,
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+
+export type AcceptedAnswers = Record<string, string[] | null>;
+export type CandidateAnswers = Record<string, string | string[]>;
 
 export const answerKeyVersions = pgTable(
   "answer_key_versions",
@@ -18,9 +23,7 @@ export const answerKeyVersions = pgTable(
     examCode: text("exam_code").notNull(),
     shift: integer("shift").notNull(),
     version: integer("version").notNull(),
-    answers: jsonb("answers")
-      .$type<Record<string, string>>()
-      .notNull(),
+    answers: jsonb("answers").$type<AcceptedAnswers>().notNull(),
     status: text("status").notNull().default("DRAFT"),
     revisionReason: text("revision_reason"),
     publishedAt: timestamp("published_at", { withTimezone: true }),
@@ -51,9 +54,7 @@ export const candidateSubmissions = pgTable(
     applicationId: uuid("application_id").notNull(),
     examCode: text("exam_code").notNull(),
     shift: integer("shift").notNull(),
-    answers: jsonb("answers")
-      .$type<Record<string, string>>()
-      .notNull(),
+    answers: jsonb("answers").$type<CandidateAnswers>().notNull(),
     submittedAt: timestamp("submitted_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -82,7 +83,17 @@ export const resultHistory = pgTable(
     correctCount: integer("correct_count").notNull(),
     wrongCount: integer("wrong_count").notNull(),
     unansweredCount: integer("unanswered_count").notNull(),
-    score: integer("score").notNull(),
+    droppedCount: integer("dropped_count").notNull().default(0),
+    score: numeric("score", {
+      precision: 12,
+      scale: 2,
+      mode: "number",
+    }).notNull(),
+    normalizedScore: numeric("normalized_score", {
+      precision: 12,
+      scale: 2,
+      mode: "number",
+    }),
     calculatedAt: timestamp("calculated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -107,7 +118,16 @@ export const currentResults = pgTable(
       .notNull()
       .references(() => resultHistory.id),
     examCode: text("exam_code").notNull(),
-    score: integer("score").notNull(),
+    score: numeric("score", {
+      precision: 12,
+      scale: 2,
+      mode: "number",
+    }).notNull(),
+    normalizedScore: numeric("normalized_score", {
+      precision: 12,
+      scale: 2,
+      mode: "number",
+    }),
     answerKeyVersion: integer("answer_key_version").notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
@@ -117,6 +137,91 @@ export const currentResults = pgTable(
     index("current_results_exam_score_idx").on(
       table.examCode,
       table.score
+    ),
+  ]
+);
+
+export const normalisationStatistics = pgTable(
+  "normalisation_statistics",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    examCode: text("exam_code").notNull(),
+    revision: integer("revision").notNull().default(1),
+    answerKeyVersionId: uuid("answer_key_version_id")
+      .notNull()
+      .references(() => answerKeyVersions.id),
+    shift: integer("shift").notNull(),
+    shiftMean: numeric("shift_mean", {
+      precision: 14,
+      scale: 6,
+      mode: "number",
+    }).notNull(),
+    shiftStandardDeviation: numeric("shift_standard_deviation", {
+      precision: 14,
+      scale: 6,
+      mode: "number",
+    }).notNull(),
+    overallMean: numeric("overall_mean", {
+      precision: 14,
+      scale: 6,
+      mode: "number",
+    }).notNull(),
+    overallStandardDeviation: numeric("overall_standard_deviation", {
+      precision: 14,
+      scale: 6,
+      mode: "number",
+    }).notNull(),
+    candidateCount: integer("candidate_count").notNull(),
+    calculatedAt: timestamp("calculated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("normalisation_exam_key_shift_revision_unique").on(
+      table.examCode,
+      table.answerKeyVersionId,
+      table.shift,
+      table.revision
+    ),
+    index("normalisation_exam_key_idx").on(
+      table.examCode,
+      table.answerKeyVersionId
+    ),
+    check("normalisation_revision_positive", sql`${table.revision} > 0`),
+    check("normalisation_shift_positive", sql`${table.shift} > 0`),
+    check(
+      "normalisation_candidate_count_nonnegative",
+      sql`${table.candidateCount} >= 0`
+    ),
+  ]
+);
+
+export const resultNormalisationHistory = pgTable(
+  "result_normalisation_history",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    resultHistoryId: uuid("result_history_id")
+      .notNull()
+      .references(() => resultHistory.id),
+    normalisationStatisticsId: uuid("normalisation_statistics_id")
+      .notNull()
+      .references(() => normalisationStatistics.id),
+    normalizedScore: numeric("normalized_score", {
+      precision: 12,
+      scale: 2,
+      mode: "number",
+    }).notNull(),
+    calculatedAt: timestamp("calculated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("result_normalisation_history_unique").on(
+      table.resultHistoryId,
+      table.normalisationStatisticsId
+    ),
+    index("result_normalisation_history_result_idx").on(
+      table.resultHistoryId
     ),
   ]
 );

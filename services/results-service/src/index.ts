@@ -1,13 +1,17 @@
 
 import "dotenv/config";
 import express from "express";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { createDb } from "../../../packages/shared/src/db/client";
 import {
   answerKeyVersions,
   candidateSubmissions,
   currentResults,
   rescoreJobs,
+} from "./db/schema";
+import type {
+  AcceptedAnswers,
+  CandidateAnswers,
 } from "./db/schema";
 
 const databaseUrl = process.env.RESULTS_DATABASE_URL;
@@ -25,18 +29,65 @@ app.get("/health", (_req, res) => {
   res.json({ status: "ok", service: "results-service" });
 });
 
-function validAnswers(value: unknown): value is Record<string, string> {
+// Acquire an exam-level transaction lock.
+// The scoring worker must use the same lock before finalising normalisation.
+async function acquireExamLock(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  examCode: string
+) {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(10, hashtext(${examCode}))`
+  );
+}
+
+// Validate an answer key.
+// A string array contains accepted answers.
+// null means the question has been dropped.
+function validAnswers(value: unknown): value is AcceptedAnswers {
   return (
     typeof value === "object" &&
     value !== null &&
     !Array.isArray(value) &&
     Object.keys(value).length > 0 &&
-    Object.entries(value).every(
-      ([question, answer]) =>
-        question.trim().length > 0 &&
-        typeof answer === "string" &&
-        answer.trim().length > 0
-    )
+    Object.entries(value).every(([question, accepted]) => {
+      if (!question.trim()) return false;
+
+      if (accepted === null) return true;
+
+      return (
+        Array.isArray(accepted) &&
+        accepted.length > 0 &&
+        accepted.every(
+          (answer) =>
+            typeof answer === "string" &&
+            answer.trim().length > 0
+        )
+      );
+    })
+  );
+}
+
+// Validate candidate-submitted answers.
+// Candidates can submit a single answer or an array of answers.
+function validCandidateAnswers(
+  value: unknown
+): value is CandidateAnswers {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(([question, answer]) => {
+      if (!question.trim()) return false;
+
+      if (typeof answer === "string") {
+        return true;
+      }
+
+      return (
+        Array.isArray(answer) &&
+        answer.every((item) => typeof item === "string")
+      );
+    })
   );
 }
 
@@ -48,17 +99,27 @@ app.post("/api/submissions", async (req, res) => {
     if (
       typeof applicationId !== "string" ||
       typeof examCode !== "string" ||
+      !examCode.trim() ||
       !Number.isInteger(shift) ||
       shift < 1 ||
-      !validAnswers(answers)
+      !validCandidateAnswers(answers)
     ) {
-      return res.status(400).json({ error: "Invalid submission data" });
+      return res.status(400).json({
+        error: "Invalid submission data",
+      });
     }
 
     const result = await db.transaction(async (tx) => {
+      await acquireExamLock(tx, examCode);
+
       const [submission] = await tx
         .insert(candidateSubmissions)
-        .values({ applicationId, examCode, shift, answers })
+        .values({
+          applicationId,
+          examCode,
+          shift,
+          answers,
+        })
         .onConflictDoNothing()
         .returning();
 
@@ -80,30 +141,58 @@ app.post("/api/submissions", async (req, res) => {
         .limit(1);
 
       if (activeKey) {
-        await tx.insert(rescoreJobs).values({
-          applicationId,
-          answerKeyVersionId: activeKey.id,
-        }).onConflictDoNothing();
+        await tx
+          .insert(rescoreJobs)
+          .values({
+            applicationId,
+            answerKeyVersionId: activeKey.id,
+          })
+          .onConflictDoNothing();
       }
 
-      return { duplicate: false, submissionId: submission.id };
+      return {
+        duplicate: false,
+        submissionId: submission.id,
+      };
     });
 
     if (result.duplicate) {
-      return res.status(409).json({ error: "Submission already exists" });
+      return res.status(409).json({
+        error: "Submission already exists",
+      });
     }
 
     return res.status(201).json(result);
   } catch (error) {
     console.error("Submission error:", error);
-    return res.status(500).json({ error: "Could not save submission" });
+
+    return res.status(500).json({
+      error: "Could not save submission",
+    });
   }
 });
 
 // Publish a new answer-key version and enqueue affected candidates.
 app.post("/api/answer-keys/publish", async (req, res) => {
   try {
-    const { examCode, shift, answers, revisionReason } = req.body;
+    const {
+      examCode,
+      shift,
+      answers,
+      revisionReason,
+    } = req.body;
+
+    // TEMPORARY DIAGNOSTICS
+    console.log("Answer-key validation diagnostics:", {
+      requestBody: req.body,
+      examCode,
+      examCodeType: typeof examCode,
+      shift,
+      shiftType: typeof shift,
+      shiftIsInteger: Number.isInteger(shift),
+      answers,
+      answersValid: validAnswers(answers),
+    });
 
     if (
       typeof examCode !== "string" ||
@@ -112,10 +201,14 @@ app.post("/api/answer-keys/publish", async (req, res) => {
       shift < 1 ||
       !validAnswers(answers)
     ) {
-      return res.status(400).json({ error: "Invalid answer-key data" });
+      return res.status(400).json({
+        error: "Invalid answer-key data",
+      });
     }
 
     const published = await db.transaction(async (tx) => {
+      await acquireExamLock(tx, examCode);
+
       const previous = await tx
         .select()
         .from(answerKeyVersions)
@@ -129,6 +222,8 @@ app.post("/api/answer-keys/publish", async (req, res) => {
         .limit(1);
 
       const version = (previous[0]?.version ?? 0) + 1;
+
+      // Supersede the previously published answer key.
       await tx
         .update(answerKeyVersions)
         .set({ status: "SUPERSEDED" })
@@ -149,13 +244,17 @@ app.post("/api/answer-keys/publish", async (req, res) => {
           answers,
           status: "PUBLISHED",
           revisionReason:
-            typeof revisionReason === "string" ? revisionReason : null,
+            typeof revisionReason === "string"
+              ? revisionReason
+              : null,
           publishedAt: new Date(),
         })
         .returning();
 
       const submissions = await tx
-        .select({ applicationId: candidateSubmissions.applicationId })
+        .select({
+          applicationId: candidateSubmissions.applicationId,
+        })
         .from(candidateSubmissions)
         .where(
           and(
@@ -176,7 +275,10 @@ app.post("/api/answer-keys/publish", async (req, res) => {
           .onConflictDoNothing();
       }
 
-      return { key, affectedCandidates: submissions.length };
+      return {
+        key,
+        affectedCandidates: submissions.length,
+      };
     });
 
     return res.status(201).json({
@@ -188,7 +290,10 @@ app.post("/api/answer-keys/publish", async (req, res) => {
     });
   } catch (error) {
     console.error("Answer-key publication error:", error);
-    return res.status(500).json({ error: "Could not publish answer key" });
+
+    return res.status(500).json({
+      error: "Could not publish answer key",
+    });
   }
 });
 
@@ -204,13 +309,18 @@ app.get("/api/results/:applicationId", async (req, res) => {
       .limit(1);
 
     if (!result) {
-      return res.status(404).json({ error: "Result not available" });
+      return res.status(404).json({
+        error: "Result not available",
+      });
     }
 
     return res.json(result);
   } catch (error) {
     console.error("Result lookup error:", error);
-    return res.status(500).json({ error: "Could not retrieve result" });
+
+    return res.status(500).json({
+      error: "Could not retrieve result",
+    });
   }
 });
 
