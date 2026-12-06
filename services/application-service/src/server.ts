@@ -1,5 +1,5 @@
 import dotenv from "dotenv";
-dotenv.config({ path: "../../.env" });
+dotenv.config({ path: ".env" });
 import express, { type Request } from "express";
 
 import { createDb } from "../../../packages/shared/src/db/client";

@@ -1,0 +1,329 @@
+﻿openapi: 3.0.3
+info:
+  title: ParikshaHub API
+  version: 1.0.0
+  description: Local API reference for the implemented ParikshaHub assessment prototype.
+
+servers:
+  - url: http://localhost:4001
+    description: Application service
+  - url: http://localhost:4003
+    description: Results service
+  - url: http://localhost:4020
+    description: Payment gateway simulator
+  - url: http://localhost:4010
+    description: Scanning hub simulator
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      description: Each service exposes its own health endpoint on its configured port.
+      responses:
+        '200':
+          description: Service is responding.
+
+  /api/applications:
+    post:
+      tags: [Applications]
+      summary: Create an examination application
+      servers:
+        - url: http://localhost:4001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Application details. See the application route for the current validation rules.
+              additionalProperties: true
+      responses:
+        '201':
+          description: Application created.
+        '500':
+          description: Application creation failed.
+
+  /api/payments/webhook:
+    post:
+      tags: [Payments]
+      summary: Receive a payment gateway callback
+      servers:
+        - url: http://localhost:4001
+      parameters:
+        - in: header
+          name: x-gateway-signature
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-fA-F0-9]{64}$'
+          description: HMAC-SHA256 signature of the raw request body.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [applicationId, gatewayTransactionId, idempotencyKey, amountPaise, status]
+              properties:
+                applicationId:
+                  type: string
+                gatewayTransactionId:
+                  type: string
+                idempotencyKey:
+                  type: string
+                amountPaise:
+                  type: integer
+                  minimum: 1
+                status:
+                  type: string
+                  enum: [SUCCESS, FAILED]
+      responses:
+        '200':
+          description: Payment callback handled.
+        '400':
+          description: Invalid callback payload or payment amount.
+        '401':
+          description: Invalid webhook signature.
+        '404':
+          description: Application not found.
+        '409':
+          description: Payment identifiers conflict with an existing payment.
+        '500':
+          description: Payment processing failed.
+
+  /api/submissions:
+    post:
+      tags: [Results]
+      summary: Submit a candidate's examination answers
+      servers:
+        - url: http://localhost:4003
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [applicationId, examCode, shift, answers]
+              properties:
+                applicationId:
+                  type: string
+                examCode:
+                  type: string
+                shift:
+                  type: integer
+                  minimum: 1
+                answers:
+                  type: object
+                  additionalProperties:
+                    oneOf:
+                      - type: string
+                      - type: array
+                        items:
+                          type: string
+      responses:
+        '201':
+          description: Submission saved.
+        '400':
+          description: Invalid submission data.
+        '409':
+          description: Submission already exists.
+        '500':
+          description: Could not save submission.
+
+  /api/answer-keys/publish:
+    post:
+      tags: [Results]
+      summary: Publish a new answer-key version
+      servers:
+        - url: http://localhost:4003
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [examCode, shift, answers]
+              properties:
+                examCode:
+                  type: string
+                shift:
+                  type: integer
+                  minimum: 1
+                answers:
+                  type: object
+                  description: Map question identifiers to accepted answer arrays. Use null to mark a dropped question.
+                  additionalProperties:
+                    oneOf:
+                      - type: array
+                        minItems: 1
+                        items:
+                          type: string
+                      - type: string
+                        nullable: true
+                revisionReason:
+                  type: string
+      responses:
+        '201':
+          description: Answer key published and affected candidates queued for rescoring.
+        '400':
+          description: Invalid answer-key data.
+        '500':
+          description: Could not publish answer key.
+
+  /api/results/{applicationId}:
+    get:
+      tags: [Results]
+      summary: Retrieve a candidate's current result
+      servers:
+        - url: http://localhost:4003
+      parameters:
+        - in: path
+          name: applicationId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current result returned.
+        '404':
+          description: Result not available.
+        '500':
+          description: Could not retrieve result.
+
+  /api/payments/simulate:
+    post:
+      tags: [Simulator]
+      summary: Simulate a payment gateway operation
+      servers:
+        - url: http://localhost:4020
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Simulator request; see the payment gateway simulator implementation.
+      responses:
+        '200':
+          description: Simulator response.
+
+  /api/scan-batches:
+    post:
+      tags: [Scanning]
+      summary: Create or retrieve a resumable scan upload batch
+      servers:
+        - url: http://localhost:4010
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scannerId, batchKey, totalChunks, expectedChecksum]
+              properties:
+                scannerId:
+                  type: string
+                batchKey:
+                  type: string
+                totalChunks:
+                  type: integer
+                  minimum: 1
+                  maximum: 10000
+                expectedChecksum:
+                  type: string
+                  pattern: '^[a-fA-F0-9]{64}$'
+      responses:
+        '200':
+          description: Existing upload session returned.
+        '201':
+          description: Upload session created.
+        '400':
+          description: Invalid batch details.
+        '409':
+          description: Batch key already exists with different upload details.
+
+  /api/scan-batches/{batchId}/chunks/{index}:
+    put:
+      tags: [Scanning]
+      summary: Upload one scan chunk
+      servers:
+        - url: http://localhost:4010
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: index
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [data, checksum]
+              properties:
+                data:
+                  type: string
+                  description: Base64-encoded chunk data.
+                checksum:
+                  type: string
+                  description: SHA-256 checksum of the decoded chunk.
+      responses:
+        '201':
+          description: Chunk uploaded.
+        '200':
+          description: Identical chunk was already received.
+        '400':
+          description: Invalid chunk details, size, checksum, or index.
+        '404':
+          description: Batch not found.
+        '409':
+          description: Batch is not accepting chunks or the index contains different data.
+
+  /api/scan-batches/{batchId}/progress:
+    get:
+      tags: [Scanning]
+      summary: Get received and missing chunk indexes
+      servers:
+        - url: http://localhost:4010
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Upload progress returned.
+        '404':
+          description: Batch not found.
+
+  /api/scan-batches/{batchId}/finalize:
+    post:
+      tags: [Scanning]
+      summary: Verify and finalize a completed scan upload
+      servers:
+        - url: http://localhost:4010
+      parameters:
+        - in: path
+          name: batchId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Batch finalized, or was already finalized.
+        '404':
+          description: Batch not found.
+        '409':
+          description: Upload is incomplete.
+        '422':
+          description: Complete-file checksum mismatch.
