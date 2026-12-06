@@ -6,6 +6,7 @@ import {
   allocations,
   districts,
   examCentres,
+  admitCardJobs,
 } from "../../../services/exam-service/src/db/schema";
 
 export async function allocateNext(db: Db): Promise<boolean> {
@@ -74,6 +75,11 @@ export async function allocateNext(db: Db): Promise<boolean> {
             updatedAt: new Date(),
           })
           .where(eq(allocationRequests.applicationId, request.applicationId));
+          await tx.insert(admitCardJobs).values({
+            applicationId: request.applicationId,
+            applicationNumber: request.applicationNumber,
+            status: "PENDING",
+          }).onConflictDoNothing();
 
         console.log(
           `Allocated ${request.applicationNumber} to ${availableCentre.code}`

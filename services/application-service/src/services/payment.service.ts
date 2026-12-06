@@ -36,6 +36,15 @@ export async function processPaymentCallback(
       throw new Error("INVALID_PAYMENT_AMOUNT");
     }
 
+    const eventData = (paymentId: string) => ({
+      applicationId: callback.applicationId,
+      paymentId,
+      amountPaise: callback.amountPaise,
+      applicationNumber: application.applicationNumber,
+      preferredDistricts: application.preferredDistricts,
+      applicationCreatedAt: application.createdAt.toISOString(),
+    });
+
     let [existing] = await tx
       .select()
       .from(payments)
@@ -58,18 +67,13 @@ export async function processPaymentCallback(
         throw new Error("PAYMENT_IDEMPOTENCY_CONFLICT");
       }
 
-      // A late failure callback must never undo a successful payment.
       if (existing.status === "SUCCESS" || callback.status === "FAILED") {
         return { outcome: "duplicate" as const };
       }
 
-      // Allow a later success callback to upgrade a previously failed record.
       await tx
         .update(payments)
-        .set({
-          status: "SUCCESS",
-          paidAt: new Date(),
-        })
+        .set({ status: "SUCCESS", paidAt: new Date() })
         .where(eq(payments.id, existing.id));
 
       await tx
@@ -81,11 +85,7 @@ export async function processPaymentCallback(
         type: "PaymentCompleted",
         version: 1,
         producer: "application-service",
-        data: {
-          applicationId: callback.applicationId,
-          paymentId: existing.id,
-          amountPaise: callback.amountPaise,
-        },
+        data: eventData(existing.id),
       });
 
       await addToOutbox(tx, event);
@@ -108,7 +108,6 @@ export async function processPaymentCallback(
       .returning();
 
     if (!inserted) {
-      // Another concurrent callback may have inserted the payment.
       [existing] = await tx
         .select()
         .from(payments)
@@ -148,11 +147,7 @@ export async function processPaymentCallback(
         type: "PaymentCompleted",
         version: 1,
         producer: "application-service",
-        data: {
-          applicationId: callback.applicationId,
-          paymentId: existing.id,
-          amountPaise: callback.amountPaise,
-        },
+        data: eventData(existing.id),
       });
 
       await addToOutbox(tx, event);
@@ -175,11 +170,7 @@ export async function processPaymentCallback(
         type: "PaymentCompleted",
         version: 1,
         producer: "application-service",
-        data: {
-          applicationId: callback.applicationId,
-          paymentId: inserted.id,
-          amountPaise: callback.amountPaise,
-        },
+        data: eventData(inserted.id),
       });
 
       await addToOutbox(tx, event);
